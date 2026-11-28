@@ -1,6 +1,6 @@
-# 👋🧩 Morphe Patches template
+# hamu86 Twitch Patches
 
-Template repository for Morphe Patches.
+Patches for the Twitch Android app, for use with Morphe Manager.
 
 ## ❓ About
 
@@ -10,9 +10,9 @@ Patches for apps I like.
 
 ### How to use these patches
 
-Click the button below, or manually add this repo url to Morphe Manager: https://github.com/xyz-user/xyz-patches
+Click the button below, or manually add this repo url to Morphe Manager: https://github.com/hamu86-416/Twitch_Patches
 
-<a href="https://morphe.software/add-source?github=xyz-user/xyz-patches">
+<a href="https://morphe.software/add-source?github=hamu86-416/Twitch_Patches">
   <img src=".github/assets/add-to-morphe.svg" alt="Add to Morphe" height="48">
 </a>
 

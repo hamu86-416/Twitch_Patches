@@ -3,5 +3,10 @@ extension {
 }
 
 android {
-    namespace = "app.template.extension"
+    namespace = "app.hamu86.extension"
+}
+
+dependencies {
+    // Stubs of the Twitch app classes the extension code calls. Compile only, never bundled.
+    compileOnly(project(":extensions:extension:stub"))
 }

@@ -14,4 +14,5 @@ android-api-signature = { module = "com.toasttab.android:gummy-bears-api-26", ve
 morphe-patcher = { module = "app.morphe:morphe-patcher", version.ref = "morphe-patcher" }
 
 [plugins]
+android-library = { id = "com.android.library" }
 animalsniffer = { id = "ru.vyarus.animalsniffer", version.ref = "animalsniffer" }

@@ -1,3 +1,9 @@
+## [1.1.0-dev.1](https://github.com/hamu86-416/Twitch_Patches/compare/v1.0.0...v1.1.0-dev.1) (2026-12-18)
+
+### ✨ New Features
+
+* Add GmsCore support patch for push notifications ([247a8fb](https://github.com/hamu86-416/Twitch_Patches/commit/247a8fb0524d01566675750126f135c8c51e6c66))
+
 ## 1.0.0 (2026-11-28)
 
 ### ✨ New Features

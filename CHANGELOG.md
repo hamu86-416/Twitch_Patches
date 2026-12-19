@@ -1,3 +1,9 @@
+## [1.1.0-dev.2](https://github.com/hamu86-416/Twitch_Patches/compare/v1.1.0-dev.1...v1.1.0-dev.2) (2026-12-19)
+
+### ✨ New Features
+
+* Support Twitch 32.5.0 ([a946294](https://github.com/hamu86-416/Twitch_Patches/commit/a9462947693228cafec2501214c00e93a1b575e4))
+
 ## [1.1.0-dev.1](https://github.com/hamu86-416/Twitch_Patches/compare/v1.0.0...v1.1.0-dev.1) (2026-12-18)
 
 ### ✨ New Features

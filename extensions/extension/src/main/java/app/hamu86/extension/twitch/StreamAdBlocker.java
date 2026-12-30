@@ -1,6 +1,10 @@
 package app.hamu86.extension.twitch;
 
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import android.widget.Toast;
 
 import org.json.JSONObject;
 
@@ -209,6 +213,7 @@ public final class StreamAdBlocker {
             if (info.variants.isEmpty()) return null;
             Log.i(TAG, "Live stream " + channel + " with " + info.variants.size()
                     + " qualities, using the stream of the playlist proxy");
+            showStatus("プロキシ経由で再生\n" + tokenSummary(url));
             return master;
         } catch (Throwable ex) {
             Log.e(TAG, "getLiveMasterPlaylist failure", ex);
@@ -310,10 +315,57 @@ public final class StreamAdBlocker {
                 STREAMS_BY_PLAYLIST.put(key, info);
             }
             Log.i(TAG, "Live stream " + channel + " with " + info.variants.size() + " qualities, blocking ads");
+            showStatus("差し替え方式で再生（プロキシ不通）\n" + tokenSummary(url));
         } catch (Throwable ex) {
             Log.e(TAG, "onMasterPlaylist failure", ex);
         }
         return master;
+    }
+
+    /**
+     * Master playlist of a live stream that has no ads for the user (subscriber or Turbo).
+     * The request is not touched at all, so the stream starts exactly like in the original app.
+     */
+    public static boolean isAdFreeStream(String url) {
+        String reason = adFreeReason(url);
+        if (reason == null) return false;
+        String channel = channelFromUrl(url);
+        Log.i(TAG, "Live stream " + channel + ": " + reason + ", using the original stream");
+        showStatus("純正で再生（" + reason + "）");
+        return true;
+    }
+
+    /** Ad related fields of the playback token, to check the subscriber detection. */
+    static String tokenSummary(String url) {
+        try {
+            String token = queryParameter(url, "token");
+            if (token == null) return "トークンなし";
+            JSONObject json = new JSONObject(token);
+            StringBuilder fields = new StringBuilder();
+            for (String name : new String[]{"subscriber", "turbo", "server_ads", "show_ads", "hide_ads"}) {
+                fields.append(name).append('=').append(json.has(name) ? json.opt(name) : "なし").append(' ');
+            }
+            return fields.toString().trim();
+        } catch (Throwable ex) {
+            return "トークン読み取り不可";
+        }
+    }
+
+    /** Shows a short message at the bottom of the screen. */
+    static void showStatus(String message) {
+        try {
+            final Context context = (Context) Class.forName("android.app.ActivityThread")
+                    .getMethod("currentApplication").invoke(null);
+            if (context == null) return;
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    Toast.makeText(context, "広告ブロック: " + message, Toast.LENGTH_LONG).show();
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (Throwable ex) {
+            Log.d(TAG, "showStatus failure: " + ex);
+        }
     }
 
     /**

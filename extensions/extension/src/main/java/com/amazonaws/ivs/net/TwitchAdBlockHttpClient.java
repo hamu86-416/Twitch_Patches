@@ -75,6 +75,16 @@ public final class TwitchAdBlockHttpClient implements HttpClient {
             return;
         }
 
+        // Subscriber or Turbo: no ads, so the original client does everything.
+        try {
+            if (type == StreamAdBlocker.PlaylistType.MASTER && StreamAdBlocker.isAdFreeStream(url)) {
+                original.execute(request, callback);
+                return;
+            }
+        } catch (Throwable ex) {
+            Log.e(TAG, "isAdFreeStream failure", ex);
+        }
+
         Future<?> future = EXECUTOR.submit(() -> handlePlaylist(request, callback, url, type));
         request.setFuture(future);
     }

@@ -1,3 +1,9 @@
+## [1.4.0](https://github.com/hamu86-416/Twitch_Patches/compare/v1.3.2...v1.4.0) (2026-12-30)
+
+### ✨ New Features
+
+* Detect channel subscriptions with Twitch GQL and play them unchanged ([77f98e3](https://github.com/hamu86-416/Twitch_Patches/commit/77f98e3e99f96a81d1df7ce476946f370d083319))
+
 ## [1.3.2](https://github.com/hamu86-416/Twitch_Patches/compare/v1.3.1...v1.3.2) (2026-12-30)
 
 ### 🐛 Bug Fixes

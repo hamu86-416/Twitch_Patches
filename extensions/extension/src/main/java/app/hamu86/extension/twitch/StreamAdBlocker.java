@@ -87,6 +87,14 @@ public final class StreamAdBlocker {
     private static final int PROXY_READ_TIMEOUT_MS = 4_000;
 
     private static volatile String lastWorkingProxy;
+
+    /**
+     * The player loads the master playlist again from time to time.
+     * Every proxy request makes a new stream session, so the same master playlist is reused
+     * for this time. Otherwise the player would switch to a new session each time.
+     */
+    private static final long PROXIED_MASTER_REUSE_MS = 10 * 60_000;
+    private static final Map<String, StreamInfo> PROXIED_STREAMS = new ConcurrentHashMap<>();
     private static final Map<String, Long> FAILED_PROXIES = new ConcurrentHashMap<>();
 
     /** After this time no more backups are tried for one request, so the player does not time out. */
@@ -139,6 +147,7 @@ public final class StreamAdBlocker {
 
         /** The master playlist came from a playlist proxy in a country without ads. */
         volatile boolean proxied;
+        volatile String proxiedMaster;
 
         StreamInfo(String channel, String masterUrl) {
             this.channel = channel;
@@ -199,21 +208,33 @@ public final class StreamAdBlocker {
             if (channel == null) return null;
             if (adFreeReason(url) != null) return null; // Logged by onMasterPlaylist.
 
+            StreamInfo cached = PROXIED_STREAMS.get(channel);
+            if (cached != null && cached.proxiedMaster != null
+                    && System.currentTimeMillis() - cached.created < PROXIED_MASTER_REUSE_MS) {
+                for (Map.Entry<String, HlsPlaylists.Variant> entry : cached.variants.entrySet()) {
+                    STREAMS_BY_PLAYLIST.put(entry.getKey(), cached);
+                }
+                Log.d(TAG, "Live stream " + channel + ": reusing the proxied master playlist");
+                return cached.proxiedMaster;
+            }
+
             String master = loadProxiedMaster(channel, url);
             if (master == null) return null;
 
             pruneOldStreams();
             StreamInfo info = new StreamInfo(channel, url);
             info.proxied = true;
+            info.proxiedMaster = master;
             for (HlsPlaylists.Variant variant : HlsPlaylists.parseVariants(master)) {
                 String key = stripQuery(variant.url);
                 info.variants.put(key, variant);
                 STREAMS_BY_PLAYLIST.put(key, info);
             }
             if (info.variants.isEmpty()) return null;
+            PROXIED_STREAMS.put(channel, info);
             Log.i(TAG, "Live stream " + channel + " with " + info.variants.size()
                     + " qualities, using the stream of the playlist proxy");
-            showStatus("プロキシ経由で再生\n" + tokenSummary(url));
+            showStatus(channel, "プロキシ経由で再生\n" + tokenSummary(url));
             return master;
         } catch (Throwable ex) {
             Log.e(TAG, "getLiveMasterPlaylist failure", ex);
@@ -315,7 +336,7 @@ public final class StreamAdBlocker {
                 STREAMS_BY_PLAYLIST.put(key, info);
             }
             Log.i(TAG, "Live stream " + channel + " with " + info.variants.size() + " qualities, blocking ads");
-            showStatus("差し替え方式で再生（プロキシ不通）\n" + tokenSummary(url));
+            showStatus(channel, "差し替え方式で再生（プロキシ不通）\n" + tokenSummary(url));
         } catch (Throwable ex) {
             Log.e(TAG, "onMasterPlaylist failure", ex);
         }
@@ -331,7 +352,7 @@ public final class StreamAdBlocker {
         if (reason == null) return false;
         String channel = channelFromUrl(url);
         Log.i(TAG, "Live stream " + channel + ": " + reason + ", using the original stream");
-        showStatus("純正で再生（" + reason + "）");
+        showStatus(channel, "純正で再生（" + reason + "）");
         return true;
     }
 
@@ -349,6 +370,18 @@ public final class StreamAdBlocker {
         } catch (Throwable ex) {
             return "トークン読み取り不可";
         }
+    }
+
+    /** Message last shown for each channel, so the same message is shown only once. */
+    private static final Map<String, String> SHOWN_STATUS = new ConcurrentHashMap<>();
+
+    /**
+     * Shows a short message at the bottom of the screen, once per channel and playback mode.
+     * The player loads the master playlist again from time to time, the message is not repeated then.
+     */
+    static void showStatus(String channel, String message) {
+        if (channel != null && message.equals(SHOWN_STATUS.put(channel, message))) return;
+        showStatus(message);
     }
 
     /** Shows a short message at the bottom of the screen. */
@@ -432,6 +465,8 @@ public final class StreamAdBlocker {
         if (info.proxied && info.activeBackupType == null) {
             String playlist = httpGet(url, headers);
             if (playlist == null) {
+                // The session ended (stream restarted). Load a new master playlist next time.
+                PROXIED_STREAMS.remove(info.channel, info);
                 throw new IOException("Proxied stream playlist request failed");
             }
             if (!HlsPlaylists.hasAds(playlist)) {

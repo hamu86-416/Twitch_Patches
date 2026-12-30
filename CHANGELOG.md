@@ -1,3 +1,9 @@
+## [1.3.1](https://github.com/hamu86-416/Twitch_Patches/compare/v1.3.0...v1.3.1) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* Leave subscriber streams fully to the original client and show the playback mode ([30aac01](https://github.com/hamu86-416/Twitch_Patches/commit/30aac01c4169a32e90512b7ba3b915fd1510f987))
+
 ## [1.3.0](https://github.com/hamu86-416/Twitch_Patches/compare/v1.2.0...v1.3.0) (2026-12-30)
 
 ### ✨ New Features

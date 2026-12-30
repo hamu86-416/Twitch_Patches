@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-21T09:28:27",
-  "description": "## [1.1.1](https://github.com/hamu86-416/Twitch_Patches/compare/v1.1.0...v1.1.1) (2026-12-21)\n\n### 🐛 Bug Fixes\n\n* Log VOD playlists to analyze VOD ads ([2c12314](https://github.com/hamu86-416/Twitch_Patches/commit/2c123148b26739206ead5786ba2fd3958149c1b0))",
-  "download_url": "https://github.com/hamu86-416/Twitch_Patches/releases/download/v1.1.1/patches-1.1.1.mpp",
+  "created_at": "2026-12-30T07:45:57",
+  "description": "## [1.2.0](https://github.com/hamu86-416/Twitch_Patches/compare/v1.1.1...v1.2.0) (2026-12-30)\n\n### ✨ New Features\n\n* Use the original stream for subscribers and keep one stream to reduce buffering ([57199e3](https://github.com/hamu86-416/Twitch_Patches/commit/57199e37b0e0eedbf4d8b4857f8eac7c7b0ebfcc))",
+  "download_url": "https://github.com/hamu86-416/Twitch_Patches/releases/download/v1.2.0/patches-1.2.0.mpp",
   "signature_download_url": "",
-  "version": "1.1.1"
+  "version": "1.2.0"
 }

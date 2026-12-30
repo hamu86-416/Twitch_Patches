@@ -1,3 +1,9 @@
+## [1.3.2](https://github.com/hamu86-416/Twitch_Patches/compare/v1.3.1...v1.3.2) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* Show the playback mode once per channel and reuse the proxied stream session ([972a836](https://github.com/hamu86-416/Twitch_Patches/commit/972a836bcd5beb5e3667f283113f459685e8623a))
+
 ## [1.3.1](https://github.com/hamu86-416/Twitch_Patches/compare/v1.3.0...v1.3.1) (2026-12-30)
 
 ### 🐛 Bug Fixes

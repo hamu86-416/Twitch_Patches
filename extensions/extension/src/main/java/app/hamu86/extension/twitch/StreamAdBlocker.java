@@ -387,7 +387,7 @@ public final class StreamAdBlocker {
      */
     static void showStatus(String channel, String message) {
         if (channel != null && message.equals(SHOWN_STATUS.put(channel, message))) return;
-        showStatus(message);
+        showStatus(channel == null ? message : channel + " は" + message);
     }
 
     /** Shows a short message at the bottom of the screen. */

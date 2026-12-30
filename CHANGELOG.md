@@ -1,3 +1,9 @@
+## [1.4.1](https://github.com/hamu86-416/Twitch_Patches/compare/v1.4.0...v1.4.1) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* Show the channel name in the playback mode message ([7a659af](https://github.com/hamu86-416/Twitch_Patches/commit/7a659af4581febc65c413825f7a5d4e186e32683))
+
 ## [1.4.0](https://github.com/hamu86-416/Twitch_Patches/compare/v1.3.2...v1.4.0) (2026-12-30)
 
 ### ✨ New Features

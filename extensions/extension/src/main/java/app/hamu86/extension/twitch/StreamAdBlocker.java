@@ -1,6 +1,7 @@
 package app.hamu86.extension.twitch;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -106,6 +107,18 @@ public final class StreamAdBlocker {
 
     private static final String DEVICE_ID = randomDeviceId();
 
+    /** Client ID of the Twitch Android app. The login token of the app only works with it. */
+    private static final String APP_CLIENT_ID = "kd1unb4b3q4t58fwlpcbzcbnm76a8fp";
+    private static final String SUBSCRIPTION_QUERY =
+            "query ChannelSubscriptionCheck($login: String!) { user(login: $login) { self { subscriptionBenefit { id } } } }";
+    /** The subscription of a channel is checked again after this time. */
+    private static final long SUBSCRIPTION_CACHE_MS = 30 * 60_000;
+    private static final int SUBSCRIPTION_TIMEOUT_MS = 2_500;
+    /** A failed subscription check is tried again after this time. */
+    private static final long SUBSCRIPTION_RETRY_MS = 2 * 60_000;
+    /** Channel to {subscribed, time checked}. */
+    private static final Map<String, Object[]> SUBSCRIPTION_CACHE = new ConcurrentHashMap<>();
+
     /** Media playlist url without query, to the stream it belongs to. */
     private static final Map<String, StreamInfo> STREAMS_BY_PLAYLIST = new ConcurrentHashMap<>();
 
@@ -206,7 +219,6 @@ public final class StreamAdBlocker {
         try {
             String channel = channelFromUrl(url);
             if (channel == null) return null;
-            if (adFreeReason(url) != null) return null; // Logged by onMasterPlaylist.
 
             StreamInfo cached = PROXIED_STREAMS.get(channel);
             if (cached != null && cached.proxiedMaster != null
@@ -234,7 +246,7 @@ public final class StreamAdBlocker {
             PROXIED_STREAMS.put(channel, info);
             Log.i(TAG, "Live stream " + channel + " with " + info.variants.size()
                     + " qualities, using the stream of the playlist proxy");
-            showStatus(channel, "プロキシ経由で再生\n" + tokenSummary(url));
+            showStatus(channel, "プロキシ経由で再生");
             return master;
         } catch (Throwable ex) {
             Log.e(TAG, "getLiveMasterPlaylist failure", ex);
@@ -321,12 +333,6 @@ public final class StreamAdBlocker {
             String channel = channelFromUrl(url);
             if (channel == null || master == null) return master;
 
-            String adFreeReason = adFreeReason(url);
-            if (adFreeReason != null) {
-                Log.i(TAG, "Live stream " + channel + ": " + adFreeReason + ", using the original stream");
-                return master;
-            }
-
             pruneOldStreams();
 
             StreamInfo info = new StreamInfo(channel, url);
@@ -336,7 +342,7 @@ public final class StreamAdBlocker {
                 STREAMS_BY_PLAYLIST.put(key, info);
             }
             Log.i(TAG, "Live stream " + channel + " with " + info.variants.size() + " qualities, blocking ads");
-            showStatus(channel, "差し替え方式で再生（プロキシ不通）\n" + tokenSummary(url));
+            showStatus(channel, "差し替え方式で再生（プロキシ不通）");
         } catch (Throwable ex) {
             Log.e(TAG, "onMasterPlaylist failure", ex);
         }
@@ -426,7 +432,101 @@ public final class StreamAdBlocker {
         } catch (Throwable ex) {
             Log.d(TAG, "Token not readable: " + ex);
         }
-        return null;
+        // The playback token of the Android app has no subscription information. Ask Twitch.
+        return subscriptionReason(channelFromUrl(url));
+    }
+
+    /**
+     * Checks with Twitch whether the logged in user has Turbo or is subscribed to the channel.
+     * Uses the login token of the app and sends it only to Twitch.
+     *
+     * @return "turbo", "subscriber", or null.
+     */
+    static String subscriptionReason(String channel) {
+        if (channel == null) return null;
+        try {
+            SharedPreferences prefs = userPreferences();
+            if (prefs == null) return null;
+
+            try {
+                if (prefs.getBoolean("is_turbo", false)) return "turbo";
+            } catch (ClassCastException ignored) {
+            }
+
+            String authToken = prefs.getString("authToken_v2", null);
+            if (authToken == null || authToken.isEmpty()) return null; // Not logged in.
+
+            Object[] cached = SUBSCRIPTION_CACHE.get(channel);
+            if (cached != null && System.currentTimeMillis() - (Long) cached[1] < SUBSCRIPTION_CACHE_MS) {
+                return (Boolean) cached[0] ? "subscriber" : null;
+            }
+
+            Boolean subscribed = querySubscription(channel, authToken);
+            if (subscribed == null) {
+                // Unknown, block ads. Checked again after a short time, so a failing check
+                // does not slow down every stream start.
+                SUBSCRIPTION_CACHE.put(channel, new Object[]{false,
+                        System.currentTimeMillis() - SUBSCRIPTION_CACHE_MS + SUBSCRIPTION_RETRY_MS});
+                return null;
+            }
+            SUBSCRIPTION_CACHE.put(channel, new Object[]{subscribed, System.currentTimeMillis()});
+            Log.i(TAG, channel + ": subscribed " + subscribed);
+            return subscribed ? "subscriber" : null;
+        } catch (Throwable ex) {
+            Log.d(TAG, "Subscription check failed: " + ex);
+            return null;
+        }
+    }
+
+    private static SharedPreferences userPreferences() throws Exception {
+        Context context = (Context) Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication").invoke(null);
+        if (context == null) return null;
+        SharedPreferences prefs = context.getSharedPreferences("twitch_user_prefs", Context.MODE_PRIVATE);
+        if (prefs.contains("authToken_v2")) return prefs;
+        // Older app versions.
+        return context.getSharedPreferences("user", Context.MODE_PRIVATE);
+    }
+
+    /**
+     * @return true or false, or null if the request failed.
+     */
+    private static Boolean querySubscription(String channel, String authToken) throws Exception {
+        JSONObject body = new JSONObject()
+                .put("operationName", "ChannelSubscriptionCheck")
+                .put("query", SUBSCRIPTION_QUERY)
+                .put("variables", new JSONObject().put("login", channel));
+
+        HttpURLConnection connection = (HttpURLConnection) new URL(GQL_URL).openConnection();
+        try {
+            connection.setConnectTimeout(SUBSCRIPTION_TIMEOUT_MS);
+            connection.setReadTimeout(SUBSCRIPTION_TIMEOUT_MS);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Client-ID", APP_CLIENT_ID);
+            connection.setRequestProperty("Authorization", "OAuth " + authToken);
+            connection.setRequestProperty("Content-Type", "application/json");
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (connection.getResponseCode() != 200) {
+                Log.d(TAG, "Subscription check status " + connection.getResponseCode());
+                return null;
+            }
+            JSONObject json = new JSONObject(readAll(connection.getInputStream()));
+            JSONObject data = json.optJSONObject("data");
+            if (data == null) {
+                Log.d(TAG, "Subscription check error: " + json.opt("errors"));
+                return null;
+            }
+            JSONObject user = data.optJSONObject("user");
+            if (user == null) return null;
+            JSONObject self = user.optJSONObject("self");
+            if (self == null) return false;
+            return self.optJSONObject("subscriptionBenefit") != null;
+        } finally {
+            connection.disconnect();
+        }
     }
 
     static String queryParameter(String url, String name) throws Exception {

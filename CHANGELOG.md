@@ -1,3 +1,9 @@
+## [1.2.0](https://github.com/hamu86-416/Twitch_Patches/compare/v1.1.1...v1.2.0) (2026-12-30)
+
+### ✨ New Features
+
+* Use the original stream for subscribers and keep one stream to reduce buffering ([57199e3](https://github.com/hamu86-416/Twitch_Patches/commit/57199e37b0e0eedbf4d8b4857f8eac7c7b0ebfcc))
+
 ## [1.1.1](https://github.com/hamu86-416/Twitch_Patches/compare/v1.1.0...v1.1.1) (2026-12-21)
 
 ### 🐛 Bug Fixes

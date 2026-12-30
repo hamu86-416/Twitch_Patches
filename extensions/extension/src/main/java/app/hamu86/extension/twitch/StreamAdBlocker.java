@@ -61,6 +61,30 @@ public final class StreamAdBlocker {
      */
     private static final String[] BACKUP_PLAYER_TYPES = {"embed", "popout"};
 
+    /**
+     * Playlist proxies in countries where Twitch shows no ads (TTV.LOL API).
+     * Only the master playlist is loaded through them. The video itself comes from Twitch directly.
+     * Run by volunteers, see https://github.com/2bc4/streamlink-ttvlol
+     */
+    private static final String[] PLAYLIST_PROXIES = {
+            "https://lb-eu.cdn-perfprod.com",
+            "https://eu.luminous.dev",
+            "https://lb-eu2.cdn-perfprod.com",
+            "https://lb-eu5.cdn-perfprod.com",
+            "https://eu2.luminous.dev",
+            "https://lb-as.cdn-perfprod.com",
+            "https://as.luminous.dev",
+    };
+    /** A proxy that failed is not tried again for this time. */
+    private static final long FAILED_PROXY_RETRY_MS = 5 * 60_000;
+    /** After this time no more proxies are tried, so the stream starts without a long wait. */
+    private static final long PROXY_DEADLINE_MS = 7_000;
+    private static final int PROXY_CONNECT_TIMEOUT_MS = 2_500;
+    private static final int PROXY_READ_TIMEOUT_MS = 4_000;
+
+    private static volatile String lastWorkingProxy;
+    private static final Map<String, Long> FAILED_PROXIES = new ConcurrentHashMap<>();
+
     /** After this time no more backups are tried for one request, so the player does not time out. */
     private static final long REQUEST_DEADLINE_MS = 6_000;
     /** A player type that failed to load is not tried again for this time. */
@@ -109,6 +133,9 @@ public final class StreamAdBlocker {
         volatile String activeBackupType;
         volatile boolean blockingAds;
 
+        /** The master playlist came from a playlist proxy in a country without ads. */
+        volatile boolean proxied;
+
         StreamInfo(String channel, String masterUrl) {
             this.channel = channel;
             this.masterUrl = masterUrl;
@@ -150,6 +177,110 @@ public final class StreamAdBlocker {
             return PlaylistType.VOD_MEDIA;
         }
         return PlaylistType.NONE;
+    }
+
+    /**
+     * First step for a live stream master playlist.
+     * <p>
+     * If the stream may have ads, the master playlist is loaded through a playlist proxy
+     * in a country without ads. The player then plays that stream, which has no ads,
+     * without any switching.
+     *
+     * @return The master playlist from a proxy, or null to load the original master playlist
+     * and handle it with {@link #onMasterPlaylist}.
+     */
+    public static String getLiveMasterPlaylist(String url) {
+        try {
+            String channel = channelFromUrl(url);
+            if (channel == null) return null;
+            if (adFreeReason(url) != null) return null; // Logged by onMasterPlaylist.
+
+            String master = loadProxiedMaster(channel, url);
+            if (master == null) return null;
+
+            pruneOldStreams();
+            StreamInfo info = new StreamInfo(channel, url);
+            info.proxied = true;
+            for (HlsPlaylists.Variant variant : HlsPlaylists.parseVariants(master)) {
+                String key = stripQuery(variant.url);
+                info.variants.put(key, variant);
+                STREAMS_BY_PLAYLIST.put(key, info);
+            }
+            if (info.variants.isEmpty()) return null;
+            Log.i(TAG, "Live stream " + channel + " with " + info.variants.size()
+                    + " qualities, using the stream of the playlist proxy");
+            return master;
+        } catch (Throwable ex) {
+            Log.e(TAG, "getLiveMasterPlaylist failure", ex);
+            return null;
+        }
+    }
+
+    private static String loadProxiedMaster(String channel, String originalUrl) {
+        final long deadline = System.currentTimeMillis() + PROXY_DEADLINE_MS;
+
+        List<String> order = new ArrayList<>();
+        String last = lastWorkingProxy;
+        if (last != null) order.add(last);
+        for (String proxy : PLAYLIST_PROXIES) {
+            if (!order.contains(proxy)) order.add(proxy);
+        }
+
+        for (String proxy : order) {
+            if (System.currentTimeMillis() > deadline) break;
+            Long failedAt = FAILED_PROXIES.get(proxy);
+            if (failedAt != null && System.currentTimeMillis() - failedAt < FAILED_PROXY_RETRY_MS) continue;
+
+            try {
+                String master = proxyGet(proxyPlaylistUrl(proxy, channel, originalUrl));
+                if (master != null && master.startsWith("#EXTM3U") && master.contains("#EXT-X-STREAM-INF")) {
+                    if (!proxy.equals(lastWorkingProxy)) {
+                        lastWorkingProxy = proxy;
+                        Log.i(TAG, "Using playlist proxy " + proxy);
+                    }
+                    FAILED_PROXIES.remove(proxy);
+                    return master;
+                }
+                Log.d(TAG, "Playlist proxy " + proxy + " returned no playlist for " + channel);
+            } catch (Throwable ex) {
+                Log.d(TAG, "Playlist proxy " + proxy + " failed: " + ex);
+            }
+            FAILED_PROXIES.put(proxy, System.currentTimeMillis());
+            if (proxy.equals(lastWorkingProxy)) lastWorkingProxy = null;
+        }
+        Log.i(TAG, "No playlist proxy works for " + channel);
+        return null;
+    }
+
+    /**
+     * PROXY/playlist/CHANNEL.m3u8%3FQUERY, the query is encoded into the path (TTV.LOL API).
+     */
+    static String proxyPlaylistUrl(String proxy, String channel, String originalUrl) throws Exception {
+        String codecs = null;
+        try {
+            codecs = queryParameter(originalUrl, "supported_codecs");
+        } catch (Exception ignored) {
+        }
+        if (codecs == null || codecs.isEmpty()) codecs = "h264";
+
+        String query = "platform=web&allow_source=true&allow_audio_only=true&fast_bread=true"
+                + "&supported_codecs=" + codecs;
+        return proxy + "/playlist/" + URLEncoder.encode(channel, "UTF-8") + ".m3u8%3F"
+                + URLEncoder.encode(query, "UTF-8");
+    }
+
+    private static String proxyGet(String url) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            connection.setConnectTimeout(PROXY_CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(PROXY_READ_TIMEOUT_MS);
+            connection.setRequestProperty("Referer", "https://player.twitch.tv");
+            connection.setRequestProperty("Origin", "https://player.twitch.tv");
+            if (connection.getResponseCode() != 200) return null;
+            return readAll(connection.getInputStream());
+        } finally {
+            connection.disconnect();
+        }
     }
 
     /**
@@ -244,6 +375,19 @@ public final class StreamAdBlocker {
         if (info == null) return null;
         final HlsPlaylists.Variant variant = info.variants.get(key);
         if (variant == null) return null;
+
+        // Stream of the playlist proxy. Normally it has no ads, then nothing has to be done.
+        if (info.proxied && info.activeBackupType == null) {
+            String playlist = httpGet(url, headers);
+            if (playlist == null) {
+                throw new IOException("Proxied stream playlist request failed");
+            }
+            if (!HlsPlaylists.hasAds(playlist)) {
+                setBlockingAds(info, false);
+                return playlist;
+            }
+            Log.i(TAG, info.channel + ": the proxied stream has ads, using backup streams");
+        }
 
         final long deadline = System.currentTimeMillis() + REQUEST_DEADLINE_MS;
         final String active = info.activeBackupType;

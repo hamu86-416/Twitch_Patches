@@ -1,3 +1,9 @@
+## [1.3.0](https://github.com/hamu86-416/Twitch_Patches/compare/v1.2.0...v1.3.0) (2026-12-30)
+
+### ✨ New Features
+
+* Load live streams through playlist proxies in countries without ads ([de97a94](https://github.com/hamu86-416/Twitch_Patches/commit/de97a9484efcfe6804d020fe92bab5ee5c9adb5b))
+
 ## [1.2.0](https://github.com/hamu86-416/Twitch_Patches/compare/v1.1.1...v1.2.0) (2026-12-30)
 
 ### ✨ New Features

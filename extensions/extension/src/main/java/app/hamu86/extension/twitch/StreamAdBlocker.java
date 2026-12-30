@@ -55,8 +55,11 @@ public final class StreamAdBlocker {
                     + " videoPlaybackAccessToken(id: $vodID, params: {platform: $platform, playerBackend: \"mediaplayer\", playerType: $playerType}) @include(if: $isVod) { value signature __typename }"
                     + " }";
 
-    /** Player types tried in this order. "embed" and "popout" have source quality, "autoplay" is 360p. */
-    private static final String[] BACKUP_PLAYER_TYPES = {"embed", "popout", "autoplay"};
+    /**
+     * Player types tried in this order. Both have source quality.
+     * "autoplay" is not used, because it is only 360p.
+     */
+    private static final String[] BACKUP_PLAYER_TYPES = {"embed", "popout"};
 
     /** After this time no more backups are tried for one request, so the player does not time out. */
     private static final long REQUEST_DEADLINE_MS = 6_000;
@@ -152,11 +155,20 @@ public final class StreamAdBlocker {
     /**
      * The master playlist is returned unchanged. The qualities in it are remembered,
      * so the media playlist requests that follow can be matched to this stream.
+     * <p>
+     * If the playback token of the app says this stream has no ads for the user
+     * (subscriber of the channel or Turbo), nothing is changed and the original stream is played.
      */
     public static String onMasterPlaylist(String url, String master) {
         try {
             String channel = channelFromUrl(url);
             if (channel == null || master == null) return master;
+
+            String adFreeReason = adFreeReason(url);
+            if (adFreeReason != null) {
+                Log.i(TAG, "Live stream " + channel + ": " + adFreeReason + ", using the original stream");
+                return master;
+            }
 
             pruneOldStreams();
 
@@ -166,7 +178,7 @@ public final class StreamAdBlocker {
                 info.variants.put(key, variant);
                 STREAMS_BY_PLAYLIST.put(key, info);
             }
-            Log.d(TAG, "Live stream " + channel + " with " + info.variants.size() + " qualities");
+            Log.i(TAG, "Live stream " + channel + " with " + info.variants.size() + " qualities, blocking ads");
         } catch (Throwable ex) {
             Log.e(TAG, "onMasterPlaylist failure", ex);
         }
@@ -174,7 +186,57 @@ public final class StreamAdBlocker {
     }
 
     /**
+     * Reads the playback token in the master playlist url.
+     *
+     * @return Why the stream has no ads for the user, or null if it may have ads.
+     */
+    static String adFreeReason(String url) {
+        try {
+            String token = queryParameter(url, "token");
+            if (token == null) return null;
+            JSONObject json = new JSONObject(token);
+
+            StringBuilder fields = new StringBuilder();
+            for (String name : new String[]{"subscriber", "turbo", "server_ads", "show_ads", "hide_ads", "adblock"}) {
+                if (json.has(name)) fields.append(name).append('=').append(json.opt(name)).append(' ');
+            }
+            Log.d(TAG, "Token ad fields: " + fields);
+
+            if (json.optBoolean("subscriber", false)) return "subscriber";
+            if (json.optBoolean("turbo", false)) return "turbo";
+            if (json.optBoolean("hide_ads", false)) return "hide_ads";
+            if (json.has("server_ads") && !json.optBoolean("server_ads", true)) return "server_ads=false";
+            if (json.has("show_ads") && !json.optBoolean("show_ads", true)) return "show_ads=false";
+        } catch (Throwable ex) {
+            Log.d(TAG, "Token not readable: " + ex);
+        }
+        return null;
+    }
+
+    static String queryParameter(String url, String name) throws Exception {
+        String rawQuery = new URI(url).getRawQuery();
+        if (rawQuery == null) return null;
+        for (String parameter : rawQuery.split("&")) {
+            int equals = parameter.indexOf('=');
+            if (equals < 0) continue;
+            if (URLDecoder.decode(parameter.substring(0, equals), "UTF-8").equals(name)) {
+                return URLDecoder.decode(parameter.substring(equals + 1), "UTF-8");
+            }
+        }
+        return null;
+    }
+
+    /**
      * @return The media playlist without ads, or null if the url is not a known live stream playlist.
+     * <p>
+     * To keep playback smooth, the player stays on one stream as long as possible.
+     * Every switch to another stream makes the player jump and buffer.
+     * <ol>
+     *     <li>The stream used last time is tried first.</li>
+     *     <li>If it has ads, the other source quality backup is tried.</li>
+     *     <li>If every backup has ads, the ads are removed from the stream used last time,
+     *     so the player waits for the ad to end and does not switch streams.</li>
+     * </ol>
      */
     public static String getMediaPlaylist(String url, Map<String, String> headers) throws IOException {
         final String key = stripQuery(url);
@@ -184,8 +246,17 @@ public final class StreamAdBlocker {
         if (variant == null) return null;
 
         final long deadline = System.currentTimeMillis() + REQUEST_DEADLINE_MS;
+        final String active = info.activeBackupType;
 
-        for (String playerType : BACKUP_PLAYER_TYPES) {
+        List<String> order = new ArrayList<>();
+        if (active != null) order.add(active);
+        for (String type : BACKUP_PLAYER_TYPES) {
+            if (!order.contains(type)) order.add(type);
+        }
+
+        String activeWithAds = null;
+
+        for (String playerType : order) {
             if (System.currentTimeMillis() > deadline) break;
 
             Long failedAt = info.failedTypes.get(playerType);
@@ -199,7 +270,7 @@ public final class StreamAdBlocker {
                 continue;
             }
             if (!HlsPlaylists.hasAds(playlist)) {
-                if (!playerType.equals(info.activeBackupType)) {
+                if (!playerType.equals(active)) {
                     info.activeBackupType = playerType;
                     Log.i(TAG, info.channel + ": using " + playerType + " stream " + variant);
                 }
@@ -207,14 +278,21 @@ public final class StreamAdBlocker {
                 return playlist;
             }
             Log.d(TAG, info.channel + ": " + playerType + " stream has ads");
+            if (playerType.equals(active)) activeWithAds = playlist;
         }
 
-        // No backup without ads. Use the original playlist and remove the ads.
+        // Every backup has ads. Stay on the same stream and remove the ads.
+        if (activeWithAds != null) {
+            setBlockingAds(info, true);
+            return HlsPlaylists.stripAdSegments(activeWithAds);
+        }
+
+        // No backup works. Use the original stream and remove the ads.
         String original = httpGet(url, headers);
         if (original == null) {
             throw new IOException("Original playlist request failed");
         }
-        if (info.activeBackupType != null) {
+        if (active != null) {
             info.activeBackupType = null;
             Log.i(TAG, info.channel + ": using the original stream");
         }
